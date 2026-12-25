@@ -14,7 +14,8 @@
 <link href="icon-512.png" rel="icon" sizes="512x512" type="image/png"/>
 <link href="icon-192.png" rel="apple-touch-icon"/>
 <link href="styles.css" rel="stylesheet"/>
-<link href="minimal.css" rel="stylesheet"/></head>
+<link href="minimal.css" rel="stylesheet"/>
+<link href="workout.css" rel="stylesheet"/></head>
 <body data-theme="light">
 <!-- Theme and Language toggles -->
 
@@ -46,6 +47,8 @@
 </div>
 </div>
 <button class="btn btn-secondary" data-gc="export" id="gcExport">Сохранить копию данных</button>
+<button class="btn btn-secondary" data-gc="import" id="gcImport">Восстановить из копии</button>
+<input type="file" id="gcImportFile" accept=".json,application/json" hidden>
 <p class="gc-settings-note" data-gc="local">История и веса хранятся в этом браузере.</p>
 </div></details>
 </header>
@@ -190,27 +193,24 @@
 </div>
 <!-- Экран тренировки -->
 <div class="screen" id="workoutScreen">
-<div class="gc-session-head"><div class="gc-eyebrow" data-gc="session">ВРЕМЯ ДЛЯ СЕБЯ</div><h2 id="gcSessionTitle"></h2><p data-gc="sessionNote">Один подход за другим. В своём темпе.</p></div><div class="workout-controls">
-<button class="btn btn-secondary" id="backBtn">← Назад</button>
-<div class="timer-display">
-<div class="main-timer">
-<span class="timer-label">Общее время:</span>
-<span id="mainTimer">00:00:00</span>
+<div class="wk-top">
+<button id="backBtn" type="button">← Выйти</button>
+<div id="mainTimer">00:00</div>
+<button aria-label="Действия" id="wkMenu" type="button">⋯</button>
 </div>
-</div>
-<button class="btn btn-success" id="finishBtn">✓ Завершить</button>
-</div><div class="gc-session-progress"><span id="gcProgressText"></span><span data-gc="orderHelp">Меняй порядок перетаскиванием или кнопками ↑ ↓</span><div><i id="gcProgressBar"></i></div></div>
-<!-- Список упражнений -->
-<div class="exercises-list" id="exercisesList"></div>
+<div id="exercisesList"></div>
+<div class="wk-toast" hidden id="wkToast" role="status"><span></span><button type="button"></button></div>
 <!-- Таймер отдыха -->
 <div class="rest-timer" id="restTimer">
 <div class="rest-content">
 <h3>⏱️ Отдых</h3>
 <div class="rest-time" id="restTime">00:60</div>
+<div class="wk-restline"><i id="restLine"></i></div>
 <div class="rest-buttons">
 <button class="btn btn-secondary" id="restAddBtn">+15 сек</button>
-<button class="btn btn-primary" id="restStopBtn">Готов!</button>
+<button class="btn btn-primary" id="restStopBtn">Пропустить</button>
 </div>
+<p id="restNext"></p>
 </div>
 </div>
 </div>
@@ -424,6 +424,7 @@
 <div class="summary-header-title">МОЯ ТРЕНИРОВКА</div>
 <div class="summary-header-subtitle" id="summaryWorkoutName">Спина и Грудь</div>
 </div>
+<div id="summaryRing"></div>
 <div class="summary-grid">
 <div class="summary-card">
 <div class="summary-card-icon">⏱️</div>
@@ -446,7 +447,7 @@
 </div>
 </div>
 </div>
-<script src="script.js"></script><script src="minimal.js"></script>
+<script src="script.js"></script><script src="minimal.js"></script><script src="workout.js"></script>
 <!-- PWA Service Worker -->
 <script>if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol) && !window.GC_PREVIEW) {
 window.addEventListener('load', () => navigator.serviceWorker.register('./service-worker.js').catch(console.warn));

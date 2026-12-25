@@ -1,7 +1,7 @@
 
 const PREFIX='gymcoach-minimal-'+new URL(self.registration.scope).pathname.replace(/\W/g,'_');
-const CACHE=PREFIX+'-v2';
-const FILES=['./','index.html','styles.css','minimal.css','script.js','minimal.js','manifest.json','icon-192.png','icon-512.png','popular.html','progression.html','toning.html'];
+const CACHE=PREFIX+'-v4';
+const FILES=['./','index.html','styles.css','minimal.css','script.js','minimal.js','workout.css','workout.js','manifest.json','icon-192.png','icon-512.png','popular.html','progression.html','toning.html'];
 self.addEventListener('install',event=>{
  event.waitUntil(caches.open(CACHE).then(cache=>cache.addAll(FILES.map(f=>new URL(f,self.registration.scope).href))).then(()=>self.skipWaiting()));
 });
