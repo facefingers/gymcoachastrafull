@@ -1,7 +1,11 @@
 
 /* Presentation layer. Original workout definitions and storage keys stay intact. */
 const gcText={
- ru:{settings:'Настройки',export:'Сохранить копию данных',local:'История и веса хранятся в этом браузере.',
+ ru:{settings:'Настройки',export:'Сохранить копию данных',import:'Восстановить из копии',
+ importConfirm:'Заменить историю, веса и замены упражнений данными из копии? Текущие будут удалены.',
+ importInvalid:'Это не похоже на копию данных GymCoach или файл повреждён. Ничего не изменено.',
+ importNoStorage:'Браузер запрещает сохранение, восстановить копию нельзя.',
+ importFailed:'Не удалось сохранить данные из копии. Ничего не изменено.',local:'История и веса хранятся в этом браузере.',
  kicker:'Твой личный план в зале',title:'Твой план.',title2:'Твой прогресс.',
  description:'Три основные тренировки — всегда под рукой. Ещё шесть — когда захочется разнообразия.',
  choose:'Выбрать тренировку ↗',resume:'Продолжить тренировку →',week:'ТВОЯ НЕДЕЛЯ',workouts:'тренировок',
@@ -14,7 +18,11 @@ const gcText={
  invalid:'Введи число от 0 до 1000.',done:'отмечено',empty:'Здесь появится твой прогресс.',
  emptyNote:'Заверши первую тренировку — и мы сохраним её здесь.',count:'Тренировок',sets:'Подходов',
  time:'Всего минут',avg:'В среднем, минут',start:'Начать',total:'За всё время'},
- en:{settings:'Settings',export:'Export your data',local:'Your history and weights are saved in this browser.',
+ en:{settings:'Settings',export:'Export your data',import:'Restore from backup',
+ importConfirm:'Replace your history, weights and exercise replacements with the backup? The current ones will be deleted.',
+ importInvalid:'This is not a GymCoach backup, or the file is damaged. Nothing was changed.',
+ importNoStorage:'Your browser blocks saving, so a backup cannot be restored.',
+ importFailed:'The backup could not be saved. Nothing was changed.',local:'Your history and weights are saved in this browser.',
  kicker:'Your personal gym plan',title:'Your plan.',title2:'Your progress.',
  description:'Your three main workouts, always within reach. Six more for when you want something different.',
  choose:'Choose a workout ↗',resume:'Resume workout →',week:'YOUR WEEK',workouts:'workouts',
@@ -46,16 +54,10 @@ function gcCopy(){
  document.querySelector('#historyScreen .screen-header h2').textContent=gcT('history');
  document.querySelector('#statsScreen .screen-header h2').textContent=gcT('stats');
  document.querySelector('#adviceScreen .screen-header h2').textContent=gcT('advice');
- document.getElementById('backBtn').textContent=currentLanguage==='en'?'← Exit':'← Выйти';
- document.getElementById('finishBtn').textContent=currentLanguage==='en'?'Finish ✓':'Завершить ✓';
  document.getElementById('clearHistoryBtn').textContent=currentLanguage==='en'?'Clear':'Очистить';
  document.querySelectorAll('.back-to-main').forEach(b=>b.textContent=currentLanguage==='en'?'← Back':'← Назад');
  document.getElementById('gcResume').hidden=!currentWorkout;
- if(currentWorkout){
-  const w=workouts[currentWorkout];
-  document.getElementById('gcSessionTitle').textContent=(currentLanguage==='en'?w.nameEn||w.name:w.name).replace(/^.*?:\s*/,'');
- }
- gcWeek();gcProgress();
+ gcWeek();
 }
 function gcWeek(){
  const history=getWorkoutHistory(),now=new Date(),monday=new Date(now);
@@ -77,11 +79,6 @@ function gcWeek(){
   days.append(el);
  }
 }
-function gcProgress(){
- const items=[...document.querySelectorAll('#exercisesList .set-checkbox')],count=items.filter(e=>e.checked).length;
- document.getElementById('gcProgressText').textContent=`${String(count).padStart(2,'0')} / ${items.length} ${gcT('done')}`;
- document.getElementById('gcProgressBar').style.width=(items.length?count/items.length*100:0)+'%';
-}
 function gcGroups(){
  const groups=[],seen=new Set(),order=exerciseOrder[currentWorkout]||[];
  order.forEach(i=>{if(seen.has(i))return;const pair=supersets[i];const group=[i];seen.add(i);if(pair!==undefined&&!seen.has(pair)){group.push(pair);seen.add(pair)}groups.push(group)});
@@ -92,35 +89,6 @@ function gcMove(i,dir){
  if(pos<0||target<0||target>=groups.length)return;
  [groups[pos],groups[target]]=[groups[target],groups[pos]];
  exerciseOrder[currentWorkout]=groups.flat();renderExercises(workouts[currentWorkout]);
- document.getElementById('exercise-'+i)?.scrollIntoView({block:'nearest'});
-}
-function gcMoveTo(i,target){
- const groups=gcGroups(),a=groups.findIndex(g=>g.includes(i)),b=groups.findIndex(g=>g.includes(target));
- if(a<0||b<0||a===b)return;
- [groups[a],groups[b]]=[groups[b],groups[a]];
- exerciseOrder[currentWorkout]=groups.flat();renderExercises(workouts[currentWorkout]);
-}
-function gcDecorate(){
- document.querySelectorAll('.exercise-card').forEach((card,n)=>{
-  if(card.querySelector('.gc-order'))return;
-  const i=Number(card.dataset.exerciseIndex),header=card.querySelector('.exercise-header'),title=card.querySelector('.exercise-title');
-  const row=gcEl('div','gc-order'),grip=gcEl('span','gc-grip','⠿');
-  grip.title=gcT('grip');grip.setAttribute('aria-hidden','true');
-  row.append(grip,gcEl('span','',String(n+1).padStart(2,'0')));
-  const groups=gcGroups(),pos=groups.findIndex(g=>g.includes(i));
-  [-1,1].forEach(dir=>{
-   const b=gcEl('button','',dir<0?'↑':'↓');b.type='button';b.title=gcT(dir<0?'up':'down');b.setAttribute('aria-label',b.title);
-   b.disabled=dir<0?pos===0:pos===groups.length-1;b.onclick=()=>gcMove(i,dir);row.append(b);
-  });
-  header.prepend(row);
-  const notes=[...title.querySelectorAll('.exercise-note,.exercise-technique')];
-  if(notes.length){
-   const details=gcEl('details','gc-notes');details.append(gcEl('summary','',gcT('notes')));
-   notes.forEach(x=>details.append(x));title.append(details);
-  }
-  card.querySelectorAll('.reps-btn').forEach(b=>b.setAttribute('aria-label',(b.classList.contains('minus')?'− ':'+ ')+(currentLanguage==='en'?'Repetitions':'Повторения')));
- });
- gcCopy();
 }
 function gcOnScreen(id){
  const map={mainScreen:'gcHomeBtn',workoutScreen:'gcHomeBtn',historyScreen:'historyBtn',summaryScreen:'historyBtn',statsScreen:'statsBtn',adviceScreen:'adviceBtn'};
@@ -175,7 +143,7 @@ openWeightModal=function(i,exercise){
   if(values.some((v,n)=>!Number.isFinite(v)||v<0||v>1000||!inputs[n].value.trim())){error.textContent=gcT('invalid');return}
   const sign=weights.weight<0?-1:1;
   updateExerciseWeight(currentWorkout,i,sign*values[0],values.length>1?values[1]:weights.weight2);
-  modal.remove();renderExercises(workouts[currentWorkout]);
+  modal.remove();renderExercises(workouts[currentWorkout]);saveDraft();
  };
  pane.append(form);modal.append(pane);document.body.append(modal);gcDialog(modal);
 };
@@ -218,7 +186,54 @@ function gcExport(){
  const url=URL.createObjectURL(blob),a=document.createElement('a');
  a.href=url;a.download='GymCoach_Backup.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),3000);
 }
-document.addEventListener('gc:render',gcDecorate);
+const gcIsObject=v=>v!==null&&typeof v==='object'&&!Array.isArray(v);
+const gcIsAmount=v=>Number.isFinite(v)&&v>=0;
+function gcExerciseAt(key){
+ const m=/^(\d+)-(\d+)(?:-alt-(\d+))?$/.exec(key),ex=m&&workouts[m[1]]?.exercises[m[2]];
+ return ex&&(m[3]===undefined||ex.alternatives?.[m[3]])?ex:null;
+}
+const gcChecks={
+ workoutHistory:v=>Array.isArray(v)&&v.every(h=>gcIsObject(h)&&typeof h.workoutName==='string'
+  &&(h.workoutNameEn===undefined||typeof h.workoutNameEn==='string')&&!Number.isNaN(Date.parse(h.date))
+  &&['duration','completedSets','totalSets','totalWeight'].every(k=>h[k]===undefined||gcIsAmount(h[k]))),
+ exerciseWeights:v=>gcIsObject(v)&&Object.entries(v).every(([k,w])=>gcExerciseAt(k)&&gcIsObject(w)
+  &&Number.isFinite(w.weight)&&(w.weight2===null||Number.isFinite(w.weight2))),
+ alternatives:v=>gcIsObject(v)&&Object.entries(v).every(([k,n])=>Number.isInteger(n)&&gcExerciseAt(k)?.alternatives?.[n])
+};
+// Returns the validated storage entries of a backup file, or null.
+function gcReadBackup(text){
+ try{
+  const file=JSON.parse(text);
+  if(file?.format!=='gymcoach-backup-v1'||!gcIsObject(file.data))return null;
+  const out={};
+  for(const [key,check] of Object.entries(gcChecks)){
+   if(file.data[key]===undefined)continue;
+   if(typeof file.data[key]!=='string'||!check(JSON.parse(file.data[key])))return null;
+   out[key]=file.data[key];
+  }
+  if(['ru','en'].includes(file.data.language))out.language=file.data.language;
+  if(['light','dark'].includes(file.data.theme))out.theme=file.data.theme;
+  return Object.keys(gcChecks).some(k=>k in out)?out:null;
+ }catch(_){return null}
+}
+async function gcImport(ev){
+ const file=ev.target.files[0];ev.target.value='';
+ if(!file)return;
+ if(appStorage.volatile){alert(gcT('importNoStorage'));return}
+ const data=file.size<=2e6?gcReadBackup(await file.text()):null;
+ if(!data){alert(gcT('importInvalid'));return}
+ if(!confirm(gcT('importConfirm')))return;
+ const keys=[...Object.keys(gcChecks),'language','theme'],before=keys.map(k=>[k,appStorage.getItem(k)]);
+ const write=(k,v)=>v===null||v===undefined?appStorage.removeItem(k):appStorage.setItem(k,v);
+ try{
+  // History, weights and replacements match the file exactly; language and theme only if it has them.
+  keys.forEach(k=>{if(k in gcChecks||k in data)write(k,data[k])});
+ }catch(_){
+  before.forEach(([k,v])=>write(k,v));alert(gcT('importFailed'));return;
+ }
+ location.reload();
+}
+document.addEventListener('gc:render',gcCopy);
 document.addEventListener('gc:screen',e=>gcOnScreen(e.detail));
 document.addEventListener('DOMContentLoaded',()=>{
  // Shorter labels, retaining the original translation mechanism.
@@ -228,7 +243,6 @@ document.addEventListener('DOMContentLoaded',()=>{
  document.getElementById('gcChoose').onclick=()=>document.getElementById('gcPrograms').scrollIntoView({behavior:'smooth',block:'start'});
  document.getElementById('gcResume').onclick=()=>{if(currentWorkout)showScreen('workoutScreen')};
  document.getElementById('gcExport').onclick=gcExport;
- document.getElementById('exercisesList').addEventListener('change',gcProgress);
  document.getElementById('languageToggle').addEventListener('change',()=>{
   if(currentWorkout&&!document.getElementById('workoutScreen').classList.contains('active'))renderExercises(workouts[currentWorkout]);
   gcCopy();
@@ -237,4 +251,7 @@ document.addEventListener('DOMContentLoaded',()=>{
  });
  matchMedia('(max-width:800px)').addEventListener('change',gcCopy);
  gcOnScreen('mainScreen');
+ document.getElementById('gcImport').onclick=()=>document.getElementById('gcImportFile').click();
+ document.getElementById('gcImportFile').onchange=gcImport;
+ restoreDraft();
 });

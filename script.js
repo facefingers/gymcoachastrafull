@@ -12,7 +12,7 @@ const appStorage = (() => {
       notice.textContent='Браузер запретил сохранение. Это режим просмотра: данные исчезнут после закрытия страницы.';
       document.body.prepend(notice);
     });
-    return {getItem:k => memory[k] ?? null,setItem:(k,v)=>{memory[k]=String(v)},removeItem:k=>{delete memory[k]}};
+    return {volatile:true,getItem:k => memory[k] ?? null,setItem:(k,v)=>{memory[k]=String(v)},removeItem:k=>{delete memory[k]}};
   }
 })();
 // Текущий язык
@@ -1297,6 +1297,8 @@ let completedSets = {};
 let repsData = {}; // Хранит количество повторений для каждого подхода
 let weightsData = {}; // Хранит актуальные веса упражнений
 let supersets = {}; // Хранит созданные суперсеты: {exerciseIndex: partnerIndex}
+let setLog = {}; // Выполненные подходы: вес и повторы на момент отметки
+let focusIndex = null; // Упражнение на экране
 
 // Загрузка сохраненных весов
 function loadWeights() {
@@ -1386,13 +1388,9 @@ function initializeApp() {
     });
 
     document.getElementById('backBtn').addEventListener('click', () => {
-        if (confirm('Вы уверены? Прогресс тренировки будет потерян.')) {
+        if (confirm(wkT('exitConfirm'))) {
             endWorkout(false);
         }
-    });
-
-    document.getElementById('finishBtn').addEventListener('click', () => {
-        finishWorkout();
     });
 
     // Клик на заголовок - возврат на главную
@@ -1456,6 +1454,9 @@ function startWorkout(workoutId) {
     completedSets = {};
     repsData = {};
     supersets = {}; // Сброс суперсетов
+    setLog = {};
+    focusIndex = null;
+    wkHideToast();
     mainTimerSeconds = 0;
     workoutStartTime = new Date();
 
@@ -1467,545 +1468,10 @@ function startWorkout(workoutId) {
     // Показываем кардио разминку (8 минут для всех тренировок)
     // Рендерим упражнения
     renderExercises(workout);
+    updateMainTimer();
 
     // Запускаем основной таймер
     startMainTimer();
-}
-
-// Восстановление состояния тренировки (после перерисовки)
-function restoreWorkoutState() {
-    if (!currentWorkout) return;
-    document.querySelectorAll('.set-item').forEach(item=>{
-        const key=`${item.dataset.exercise}-${item.dataset.set}`;
-        const checkbox=item.querySelector('.set-checkbox');
-        const checked=!!completedSets[key];
-        if(checkbox) checkbox.checked=checked;
-        item.classList.toggle('completed',checked);
-        const display=item.querySelector('.reps-display');
-        if(display && repsData[key+'-reps'] !== undefined){
-            display.textContent=repsData[key+'-reps'];
-            display.dataset.reps=repsData[key+'-reps'];
-        }
-    });
-    workouts[currentWorkout].exercises.forEach((_, i)=>checkProgressIndicator(i));
-}
-
-// Создание одного подхода
-function createSetItem(exerciseIndex, setIndex, exercise, isWarmup = false) {
-    const setItem = document.createElement('div');
-    setItem.className = 'set-item' + (isWarmup ? ' warmup-set' : '');
-    setItem.dataset.exercise = exerciseIndex;
-    setItem.dataset.set = setIndex;
-
-    const checkboxRow = document.createElement('div');
-    checkboxRow.className = 'set-checkbox-row';
-
-    const checkbox = document.createElement('input');
-    checkbox.type = 'checkbox';
-    checkbox.className = 'set-checkbox';
-    checkbox.id = `set-${exerciseIndex}-${setIndex}`;
-
-    const label = document.createElement('label');
-    label.className = 'set-label';
-    label.htmlFor = `set-${exerciseIndex}-${setIndex}`;
-
-    const weightUnit = currentLanguage === 'ru' ? 'кг' : 'kg';
-
-    if (isWarmup) {
-        label.innerHTML = `🔥 ${t('warmupLabel')} <span style="font-size: 0.85em; color: var(--secondary);">${exercise.warmupWeight} ${weightUnit} × ${exercise.warmupReps}</span>`;
-    } else if (exercise.type === 'cardio') {
-        const minutes = Math.floor(exercise.duration / 60);
-        label.innerHTML = `${t('cardio')} ${minutes} ${t('minutes')}`;
-    } else {
-        label.textContent = `${t('set')} ${setIndex + 1}`;
-    }
-
-    checkboxRow.appendChild(checkbox);
-    checkboxRow.appendChild(label);
-
-    // Для кардио - кнопка таймера вместо счетчика повторений
-    if (exercise.type === 'cardio') {
-        const timerButton = document.createElement('button');
-        timerButton.className = 'btn btn-primary';
-        timerButton.textContent = t('start');
-        timerButton.style.marginTop = '8px';
-        timerButton.style.width = '100%';
-        timerButton.onclick = () => startCardioTimer(exercise.duration);
-
-        setItem.appendChild(checkboxRow);
-        setItem.appendChild(timerButton);
-
-        // Обработчик чекбокса для кардио
-        checkbox.addEventListener('change', (e) => {
-            const isCompleted = e.target.checked;
-            if (isCompleted) {
-                setItem.classList.add('completed');
-            } else {
-                setItem.classList.remove('completed');
-            }
-            const key = `${exerciseIndex}-${setIndex}`;
-            completedSets[key] = isCompleted;
-        });
-
-        return setItem;
-    }
-
-    // Контейнер для счетчика повторений (для обычных упражнений)
-    const repsCounter = document.createElement('div');
-    repsCounter.className = 'reps-counter';
-
-    const minusBtn = document.createElement('button');
-    minusBtn.className = 'reps-btn minus';
-    minusBtn.textContent = '−';
-    minusBtn.type = 'button';
-
-    const repsDisplay = document.createElement('div');
-    repsDisplay.className = 'reps-display';
-    const repsKey = `${exerciseIndex}-${setIndex}-reps`;
-
-    // Значение по умолчанию - середина диапазона или сохраненное
-    const defaultReps = repsData[repsKey] ?? (isWarmup ? exercise.warmupReps : Math.floor((exercise.targetReps[0] + exercise.targetReps[1]) / 2));
-    repsData[repsKey] = defaultReps;
-    repsDisplay.textContent = defaultReps;
-    repsDisplay.dataset.reps = defaultReps;
-
-    const plusBtn = document.createElement('button');
-    plusBtn.className = 'reps-btn plus';
-    plusBtn.textContent = '+';
-    plusBtn.type = 'button';
-
-    const repsLabel = document.createElement('span');
-    repsLabel.className = 'reps-label';
-    const repsUnit = currentLanguage === 'ru' ? (exercise.isTime ? 'сек' : 'раз') : (exercise.isTime ? 'sec' : 'reps');
-    repsLabel.textContent = repsUnit;
-
-    repsCounter.appendChild(minusBtn);
-    repsCounter.appendChild(repsDisplay);
-    repsCounter.appendChild(plusBtn);
-    repsCounter.appendChild(repsLabel);
-
-    setItem.appendChild(checkboxRow);
-    setItem.appendChild(repsCounter);
-
-    // Обработчик клика на чекбокс
-    checkbox.addEventListener('change', (e) => {
-        const currentReps = parseInt(repsDisplay.dataset.reps);
-        handleSetComplete(exerciseIndex, setIndex, e.target.checked, currentReps);
-    });
-
-    // Обработчик кнопки минус
-    minusBtn.addEventListener('click', () => {
-        let currentReps = parseInt(repsDisplay.dataset.reps);
-        if (currentReps > 0) {
-            currentReps--;
-            repsDisplay.textContent = currentReps;
-            repsDisplay.dataset.reps = currentReps;
-            repsData[repsKey] = currentReps;
-            checkProgressIndicator(exerciseIndex);
-        }
-    });
-
-    // Обработчик кнопки плюс
-    plusBtn.addEventListener('click', () => {
-        let currentReps = parseInt(repsDisplay.dataset.reps);
-        currentReps++;
-        repsDisplay.textContent = currentReps;
-        repsDisplay.dataset.reps = currentReps;
-        repsData[repsKey] = currentReps;
-        checkProgressIndicator(exerciseIndex);
-    });
-
-    return setItem;
-}
-
-// Переменные для drag & drop
-let draggedElement = null;
-let draggedIndex = null;
-
-// Обработчики drag & drop
-function handleDragStart(e) {
-    if(e.target.closest('button,input,summary,a')){e.preventDefault();return;}
-    draggedElement=e.currentTarget;
-    draggedIndex=Number(draggedElement.dataset.exerciseIndex);
-    draggedElement.style.opacity='.5';
-    e.dataTransfer.effectAllowed='move'; e.dataTransfer.setData('text/plain',String(draggedIndex));
-}
-
-function handleDragOver(e) {
-    if (e.preventDefault) {
-        e.preventDefault();
-    }
-    e.dataTransfer.dropEffect = 'move';
-    return false;
-}
-
-function handleDragEnter(e) {
-    if (e.currentTarget.classList.contains('exercise-card')) {
-        e.currentTarget.classList.add('drag-over');
-    }
-}
-
-function handleDragLeave(e) {
-    if (e.currentTarget.classList.contains('exercise-card')) {
-        e.currentTarget.classList.remove('drag-over');
-    }
-}
-
-function handleDrop(e) {
-    e.preventDefault();e.stopPropagation();
-    const target=Number(e.currentTarget.dataset.exerciseIndex);
-    if(Number.isInteger(draggedIndex)&&draggedIndex!==target) gcMoveTo(draggedIndex,target);
-    document.querySelectorAll('.exercise-card').forEach(c=>{c.classList.remove('drag-over');c.style.opacity=''});
-    draggedIndex=null;draggedElement=null;
-    return false;
-}
-
-function handleDragEnd(e) {
-    e.target.style.opacity = '';
-    document.querySelectorAll('.exercise-card').forEach(card => {
-        card.classList.remove('drag-over');
-    });
-}
-
-// Рендер упражнений
-function renderExercises(workout) {
-    const container = document.getElementById('exercisesList');
-    container.innerHTML = '';
-
-    // Проверка что тренировка существует
-    if (!workout || !workout.exercises) {
-        console.error('Invalid workout:', workout);
-        return;
-    }
-
-    // Проверка currentWorkout
-    if (!currentWorkout) {
-        console.error('currentWorkout is not set');
-        return;
-    }
-
-    // Получаем или создаем порядок упражнений
-    if (!exerciseOrder[currentWorkout]) {
-        exerciseOrder[currentWorkout] = workout.exercises.map((_, i) => i);
-    }
-
-    const order = exerciseOrder[currentWorkout];
-
-    // Вычисляем оценку порядка
-    const score = calculateOrderScore(workout.exercises, order);
-    const scoreText = getScoreText(score);
-    const scoreStars = getScoreStars(score);
-
-    // Добавляем индикатор оценки (только если порядок не идеален)
-    if (score < 100) {
-        const scoreIndicator = document.createElement('div');
-        scoreIndicator.className = 'order-score-indicator';
-        scoreIndicator.innerHTML = `
-            <div class="score-content">
-                <span class="score-text">💡 ${t('dragHint')}</span>
-            </div>
-        `;
-        container.appendChild(scoreIndicator);
-    }
-
-    // Рендерим упражнения в заданном порядке
-    order.forEach((exerciseIndex, orderIndex) => {
-        const baseExercise = workout.exercises[exerciseIndex];
-
-        // Проверка на существование упражнения
-        if (!baseExercise) {
-            console.error('Exercise not found:', exerciseIndex);
-            return;
-        }
-
-        // Получаем активное упражнение (основное или альтернативное)
-        const exercise = getActiveExercise(baseExercise, exerciseIndex);
-
-        // Проверяем суперсет
-        const isInSuperset = supersets[exerciseIndex] !== undefined;
-        const partnerId = supersets[exerciseIndex];
-        const isFirstInSuperset = isInSuperset && order.indexOf(partnerId) > orderIndex;
-        const isSecondInSuperset = isInSuperset && order.indexOf(partnerId) < orderIndex;
-
-        // Добавляем заголовок суперсета перед первым упражнением
-        if (isFirstInSuperset) {
-            const supersetHeader = document.createElement('div');
-            supersetHeader.className = 'superset-group-header';
-            const supersetTitle = currentLanguage === 'ru' ? '⚡ СУПЕРСЕТ' : '⚡ SUPERSET';
-            supersetHeader.innerHTML = supersetTitle;
-            container.appendChild(supersetHeader);
-        }
-
-        const card = document.createElement('div');
-        const cardClasses = ['exercise-card'];
-        if (exercise.optional) cardClasses.push('optional');
-        if (exercise.type === 'cardio') cardClasses.push('cardio');
-        if (isInSuperset) cardClasses.push('in-superset');
-        if (isSecondInSuperset) cardClasses.push('superset-last');
-        card.className = cardClasses.join(' ');
-        card.id = `exercise-${exerciseIndex}`;
-
-        // Добавляем drag & drop функционал
-        card.draggable = true;
-        card.dataset.exerciseIndex = exerciseIndex;
-
-        // Обработчики drag & drop
-        card.addEventListener('dragstart', handleDragStart);
-        card.addEventListener('dragover', handleDragOver);
-        card.addEventListener('drop', handleDrop);
-        card.addEventListener('dragend', handleDragEnd);
-        card.addEventListener('dragenter', handleDragEnter);
-        card.addEventListener('dragleave', handleDragLeave);
-
-        const header = document.createElement('div');
-        header.className = 'exercise-header';
-
-        const title = document.createElement('div');
-        title.className = 'exercise-title';
-
-        // Для кардио отдельная логика
-        let weightDisplay, repsDisplay;
-
-        if (exercise.type === 'cardio') {
-            weightDisplay = '—';
-            const minutes = Math.floor(exercise.duration / 60);
-            repsDisplay = `${minutes} ${t('minutes')}`;
-        } else {
-            const weights = getExerciseWeight(currentWorkout, exerciseIndex);
-            const weightUnit = currentLanguage === 'ru' ? 'кг' : 'kg';
-            weightDisplay = exercise.isDual
-                ? `${Math.abs(weights.weight)} ${weightUnit} / ${Math.abs(weights.weight2)} ${weightUnit}`
-                : exercise.type === 'bodyweight'
-                    ? (currentLanguage === 'ru' ? 'Без веса' : 'Bodyweight')
-                    : `${Math.abs(weights.weight)} ${weightUnit}`;
-
-            const repsUnit = currentLanguage === 'ru' ? 'раз' : 'reps';
-            const secUnit = currentLanguage === 'ru' ? 'сек' : 'sec';
-            repsDisplay = exercise.isTime
-                ? `${exercise.targetReps[0]}-${exercise.targetReps[1]} ${secUnit}`
-                : `${exercise.targetReps[0]}-${exercise.targetReps[1]} ${repsUnit}`;
-        }
-
-        const exerciseName = getExerciseName(exercise);
-        const note = currentLanguage === 'ru' ? exercise.note : (exercise.noteEn || exercise.note);
-        const technique = currentLanguage === 'ru' ? exercise.technique : (exercise.techniqueEn || exercise.technique);
-        const footPosition = currentLanguage === 'ru' ? exercise.footPosition : (exercise.footPositionEn || exercise.footPosition);
-        const focus = currentLanguage === 'ru' ? exercise.focus : (exercise.focusEn || exercise.focus);
-
-        const noteHtml = note ? `<div class="exercise-note">💡 ${note}</div>` : '';
-
-        // Техника и акценты
-        const techniqueHtml = technique ? `<div class="exercise-technique">🎯 <strong>${t('technique')}</strong> ${technique}</div>` : '';
-        const footPositionHtml = footPosition ? `<div class="exercise-technique">👣 <strong>${t('footPosition')}</strong> ${footPosition}</div>` : '';
-        const focusHtml = focus ? `<div class="exercise-technique">🔥 <strong>${t('focus')}</strong> ${focus}</div>` : '';
-
-        // Суперсет (динамический)
-        let supersetHtml = '';
-        if (supersets[exerciseIndex] !== undefined) {
-            const partnerId = supersets[exerciseIndex];
-            const partnerExercise = workout.exercises[partnerId];
-            const partnerName = getExerciseName(partnerExercise);
-            const supersetText = currentLanguage === 'ru' ? 'СУПЕРСЕТ с:' : 'SUPERSET with:';
-            supersetHtml = `<div class="exercise-superset">⚡ ${supersetText} ${partnerName}</div>`;
-        }
-
-        title.innerHTML = `
-            <h3>${exerciseName}</h3>
-            <div class="exercise-details">
-                <strong>${t('weight')}</strong> ${weightDisplay} |
-                <strong>${t('target')}</strong> ${repsDisplay}
-                ${exercise.warmupSets ? ` | <strong style="color: var(--secondary);">🔥 ${t('warmup')}</strong>` : ''}
-            </div>
-            ${supersetHtml}
-            ${footPositionHtml}
-            ${techniqueHtml}
-            ${focusHtml}
-            ${noteHtml}
-        `;
-
-        header.appendChild(title);
-
-        const controls = document.createElement('div');
-        controls.className = 'exercise-controls';
-
-        if (exercise.optional) {
-            const badge = document.createElement('span');
-            badge.className = 'optional-badge';
-            badge.textContent = t('optional');
-            controls.appendChild(badge);
-        }
-
-        if (exercise.type !== 'bodyweight' && exercise.type !== 'cardio') {
-            const weightBtn = document.createElement('button');
-            weightBtn.className = 'btn btn-secondary btn-small';
-            weightBtn.textContent = t('changeWeight');
-            weightBtn.onclick = () => openWeightModal(exerciseIndex, exercise);
-            controls.appendChild(weightBtn);
-        }
-
-        // Кнопка суперсета (не для кардио)
-        if (exercise.type !== 'cardio') {
-            const supersetBtn = document.createElement('button');
-            supersetBtn.className = 'btn btn-secondary btn-small superset-btn';
-            supersetBtn.id = `superset-btn-${exerciseIndex}`;
-
-            // Проверяем, есть ли уже суперсет
-            if (supersets[exerciseIndex] !== undefined) {
-                const partnerId = supersets[exerciseIndex];
-                const partnerExercise = workout.exercises[partnerId];
-                const partnerName = getExerciseName(partnerExercise);
-                supersetBtn.innerHTML = '⚡ ' + partnerName.substring(0, 15) + '...';
-                supersetBtn.onclick = () => breakSuperset(exerciseIndex);
-                supersetBtn.style.background = '#ff9800';
-            } else {
-                supersetBtn.textContent = t('superset');
-                supersetBtn.onclick = () => openSupersetModal(exerciseIndex, exercise);
-            }
-
-            controls.appendChild(supersetBtn);
-        }
-
-        // Кнопка альтернативы (если есть альтернативы)
-        if (baseExercise.alternatives && baseExercise.alternatives.length > 0) {
-            const altBtn = document.createElement('button');
-            altBtn.className = 'btn btn-secondary btn-small alternative-btn';
-            altBtn.id = `alternative-btn-${exerciseIndex}`;
-
-            // Проверяем, выбрана ли альтернатива
-            const altKey = `${currentWorkout}-${exerciseIndex}`;
-            if (selectedAlternatives[altKey] !== undefined) {
-                const altIndex = selectedAlternatives[altKey];
-                const altExercise = baseExercise.alternatives[altIndex];
-                const altName = currentLanguage === 'ru' ? altExercise.name : (altExercise.nameEn || altExercise.name);
-                altBtn.innerHTML = '🔄 ' + altName.substring(0, 12) + '...';
-                altBtn.onclick = () => clearAlternative(exerciseIndex);
-                altBtn.style.background = '#2196F3';
-            } else {
-                altBtn.textContent = t('alternative');
-                altBtn.onclick = () => openAlternativeModal(exerciseIndex, baseExercise);
-            }
-
-            controls.appendChild(altBtn);
-        }
-
-        header.appendChild(controls);
-
-        // Индикатор увеличения веса
-        const progressIndicator = document.createElement('div');
-        progressIndicator.className = 'progress-indicator';
-        progressIndicator.id = `progress-${exerciseIndex}`;
-        progressIndicator.style.display = 'none';
-
-        const setsGrid = document.createElement('div');
-        setsGrid.className = 'sets-grid';
-
-        // Добавляем разминочный подход если есть
-        if (exercise.warmupSets) {
-            const warmupItem = createSetItem(exerciseIndex, -1, exercise, true);
-            setsGrid.appendChild(warmupItem);
-        }
-
-        // Обычные подходы
-        for (let i = 0; i < exercise.sets; i++) {
-            const setItem = createSetItem(exerciseIndex, i, exercise, false);
-            setsGrid.appendChild(setItem);
-        }
-
-        card.appendChild(header);
-        card.appendChild(progressIndicator);
-        card.appendChild(setsGrid);
-        container.appendChild(card);
-    });
-    restoreWorkoutState();
-    document.dispatchEvent(new Event('gc:render'));
-}
-
-// Обработка завершения подхода
-function handleSetComplete(exerciseIndex, setIndex, isCompleted, reps) {
-    const key = `${exerciseIndex}-${setIndex}`;
-    const repsKey = `${exerciseIndex}-${setIndex}-reps`;
-
-    completedSets[key] = isCompleted;
-
-    if (Number.isFinite(reps)) {
-        repsData[repsKey] = reps;
-    }
-
-    const setItem = document.querySelector(`[data-exercise="${exerciseIndex}"][data-set="${setIndex}"]`);
-    if (isCompleted) {
-        setItem.classList.add('completed');
-        // Запускаем таймер отдыха (учитываем суперсет)
-        const isInSuperset = supersets[exerciseIndex] !== undefined;
-        startRestTimer(isInSuperset);
-        // Проверяем прогресс
-        checkProgressIndicator(exerciseIndex);
-    } else {
-        setItem.classList.remove('completed');
-    }
-}
-
-// Проверка индикатора прогресса
-function checkProgressIndicator(exerciseIndex) {
-    const indicator = document.getElementById(`progress-${exerciseIndex}`);
-    if (!indicator) return;
-
-    if (shouldIncreaseWeight(exerciseIndex)) {
-        const exercise = workouts[currentWorkout].exercises[exerciseIndex];
-        indicator.innerHTML = `
-            <div class="progress-alert">
-                🎉 Отлично! Пора увеличить вес на +${exercise.weightStep} кг
-            </div>
-        `;
-        indicator.style.display = 'block';
-    } else {
-        indicator.style.display = 'none';
-    }
-}
-
-// Модальное окно для изменения веса
-function openWeightModal(exerciseIndex, exercise) {
-    const weights = getExerciseWeight(currentWorkout, exerciseIndex);
-    const currentWeight = weights.weight;
-    const currentWeight2 = weights.weight2;
-
-    let promptText = `Текущий вес: ${Math.abs(currentWeight)} кг\n`;
-    if (exercise.isDual && currentWeight2 !== null) {
-        promptText += `Второй вес: ${Math.abs(currentWeight2)} кг\n`;
-    }
-    promptText += `Рекомендуемый шаг: +${exercise.weightStep} кг\n\n`;
-    promptText += `Введите новый вес (кг):`;
-
-    const newWeightStr = prompt(promptText, Math.abs(currentWeight));
-    if (newWeightStr === null) return;
-
-    const newWeight = parseFloat(newWeightStr);
-    if (isNaN(newWeight)) {
-        alert('Неверный формат веса');
-        return;
-    }
-
-    let newWeight2 = currentWeight2;
-    if (exercise.isDual && currentWeight2 !== null) {
-        const newWeight2Str = prompt(`Введите второй вес (кг):`, Math.abs(currentWeight2));
-        if (newWeight2Str !== null) {
-            newWeight2 = parseFloat(newWeight2Str);
-            if (isNaN(newWeight2)) {
-                alert('Неверный формат второго веса');
-                return;
-            }
-        }
-    }
-
-    // Для гравитрона вес отрицательный
-    const finalWeight = exercise.name.includes('гравитрон') ? -Math.abs(newWeight) : newWeight;
-    const finalWeight2 = newWeight2 !== null && !exercise.name.includes('гравитрон') ? newWeight2 : newWeight2;
-
-    updateExerciseWeight(currentWorkout, exerciseIndex, finalWeight, finalWeight2);
-
-    // Перерендерим упражнение
-    const workout = workouts[currentWorkout];
-    renderExercises(workout);
-    restoreWorkoutState();
 }
 
 // Основной таймер
@@ -2015,6 +1481,7 @@ function startMainTimer() {
     mainTimerInterval = setInterval(() => {
         mainTimerSeconds++;
         updateMainTimer();
+        saveDraft();
     }, 1000);
 }
 
@@ -2143,17 +1610,11 @@ function finishWorkout() {
     if(!currentWorkout) return;
     const count=Object.values(completedSets).filter(Boolean).length;
     if(!count && !confirm(currentLanguage==='ru'?'Нет отмеченных подходов. Завершить?':'No sets completed. Finish?')) return;
+    // Помощь гравитрона и разминка в поднятый вес не входят
     let totalWeight=0;
-    workouts[currentWorkout].exercises.forEach((base,i)=>{
-        const ex=getActiveExercise(base,i);
-        if(ex.type==='cardio'||ex.type==='bodyweight')return;
-        const weights=getExerciseWeight(currentWorkout,i);
-        for(let set=0;set<ex.sets;set++){
-            if(completedSets[`${i}-${set}`]){
-                const reps=repsData[`${i}-${set}-reps`] ?? ex.targetReps[0];
-                totalWeight+=(Math.abs(weights.weight||0)+(ex.isDual?Math.abs(weights.weight2||0):0))*reps;
-            }
-        }
+    Object.values(setLog).forEach(x=>{
+        if(x.set<0||x.assisted||!Number.isFinite(x.weight)) return;
+        totalWeight+=(Math.abs(x.weight)+(Number.isFinite(x.weight2)?Math.abs(x.weight2):0))*x.reps;
     });
     saveWorkoutToHistory(mainTimerSeconds,count,totalWeight);
     const saved=getWorkoutHistory()[0];
@@ -2178,6 +1639,16 @@ function showHistoryItemSummary(historyItem) {
     // Обновляем экран
     document.getElementById('summaryTime').textContent = timeFormatted;
     document.getElementById('summarySets').textContent = historyItem.completedSets;
+    const total = historyItem.totalSets || historyItem.completedSets || 1;
+    const percent = Math.round((historyItem.completedSets || 0) / total * 100);
+    document.getElementById('summaryRing').replaceChildren(wkRing(1, percent >= 100 ? 1 : 0, -1, percent + '%', `${historyItem.completedSets || 0} ${wkT('of')} ${total} ${wkT('setsWord')}`));
+    if (percent < 100) {
+        const arc = document.querySelector('#summaryRing circle');
+        const share = arc.cloneNode();
+        share.setAttribute('class', 'done');
+        share.setAttribute('stroke-dasharray', `${percent} ${100 - percent}`);
+        arc.after(share);
+    }
     document.getElementById('summaryWeight').textContent = weightFormatted + (currentLanguage === 'en' ? ' kg' : ' кг');
     document.getElementById('summaryWorkoutName').textContent = workoutTitle;
 
@@ -2212,10 +1683,70 @@ function showHistoryItemSummary(historyItem) {
 function endWorkout(completed) {
     clearInterval(mainTimerInterval); mainTimerInterval=null;
     stopRestTimer();
-    mainTimerSeconds=0; currentWorkout=null; completedSets={}; repsData={}; supersets={};
+    mainTimerSeconds=0; currentWorkout=null; completedSets={}; repsData={}; supersets={}; setLog={}; focusIndex=null;
+    wkHideToast();
+    appStorage.removeItem(DRAFT_KEY);
     updateMainTimer();
     showScreen('mainScreen');
 }
+
+// Черновик незавершённой тренировки: переживает перезагрузку и закрытие вкладки
+const DRAFT_KEY = 'workoutDraft';
+
+function saveDraft() {
+    if (!currentWorkout) return;
+    try {
+        appStorage.setItem(DRAFT_KEY, JSON.stringify({
+            workoutId: currentWorkout,
+            startedAt: workoutStartTime.getTime(),
+            elapsed: mainTimerSeconds,
+            completedSets, repsData, supersets, setLog, focus: focusIndex,
+            order: exerciseOrder[currentWorkout]
+        }));
+    } catch (_) { /* хранилище переполнено: тренировка продолжается без черновика */ }
+}
+
+function readDraft(raw) {
+    try {
+        const draft = JSON.parse(raw);
+        const workout = workouts[draft.workoutId];
+        const isObject = v => v !== null && typeof v === 'object' && !Array.isArray(v);
+        const valid = workout && isObject(draft.completedSets) && isObject(draft.repsData) && isObject(draft.supersets)
+            && Number.isFinite(draft.startedAt) && Number.isFinite(draft.elapsed)
+            && Array.isArray(draft.order) && draft.order.length === workout.exercises.length
+            && workout.exercises.every((_, i) => draft.order.includes(i));
+        return valid ? draft : null;
+    } catch (_) { return null; }
+}
+
+function restoreDraft() {
+    const draft = readDraft(appStorage.getItem(DRAFT_KEY));
+    if (!draft) { appStorage.removeItem(DRAFT_KEY); return; }
+    currentWorkout = draft.workoutId;
+    completedSets = draft.completedSets;
+    repsData = draft.repsData;
+    supersets = draft.supersets;
+    setLog = draft.setLog && typeof draft.setLog === 'object' ? draft.setLog : {};
+    focusIndex = draft.focus;
+    exerciseOrder[currentWorkout] = draft.order;
+    workoutStartTime = new Date(draft.startedAt);
+    mainTimerSeconds = draft.elapsed;
+    showScreen('workoutScreen');
+    renderExercises(workouts[currentWorkout]);
+    updateMainTimer();
+    startMainTimer();
+}
+
+// Клики по чекбоксам и кнопкам повторений (после их собственных обработчиков)
+document.addEventListener('click', saveDraft);
+document.addEventListener('change', saveDraft);
+window.addEventListener('pagehide', saveDraft);
+// Тренировку завершили в другой вкладке - не воскрешаем её здесь
+window.addEventListener('storage', e => {
+    if (e.key !== DRAFT_KEY || e.newValue !== null || !currentWorkout) return;
+    const removed = readDraft(e.oldValue);
+    if (removed && removed.startedAt === workoutStartTime.getTime()) endWorkout(false);
+});
 
 // Сохранение истории
 function saveWorkoutToHistory(timeSeconds, setsCompleted, totalWeight) {
@@ -2230,7 +1761,11 @@ function saveWorkoutToHistory(timeSeconds, setsCompleted, totalWeight) {
         duration: timeSeconds,
         completedSets: setsCompleted,
         totalSets: workouts[currentWorkout].exercises.reduce((n,e)=>n+(e.sets||0)+(e.warmupSets||0),0),
-        totalWeight: Math.round(totalWeight)
+        totalWeight: Math.round(totalWeight),
+        log: Object.values(setLog).reduce((log,x)=>{
+            if(x.reps!==undefined) (log[x.exercise]??=[]).push({set:x.set,reps:x.reps,weight:x.weight,weight2:x.weight2});
+            return log;
+        },{})
     };
 
     const history = getWorkoutHistory();
@@ -2526,7 +2061,6 @@ function createSuperset(exerciseIndex1, exerciseIndex2) {
     // Перерисовываем упражнения
     const workout = workouts[currentWorkout];
     renderExercises(workout);
-    restoreWorkoutState();
 }
 
 function breakSuperset(exerciseIndex) {
@@ -2544,7 +2078,6 @@ function breakSuperset(exerciseIndex) {
         // Перерисовываем
         const workout = workouts[currentWorkout];
         renderExercises(workout);
-        restoreWorkoutState();
     }
 }
 
@@ -2712,7 +2245,6 @@ function selectAlternative(exerciseIndex, altIndex) {
     // Перерисовываем упражнения с новыми весами
     const workout = workouts[currentWorkout];
     renderExercises(workout);
-    restoreWorkoutState();
 }
 
 function clearAlternative(exerciseIndex) {
@@ -2730,7 +2262,6 @@ function clearAlternative(exerciseIndex) {
         // Перерисовываем
         const workout = workouts[currentWorkout];
         renderExercises(workout);
-        restoreWorkoutState();
     }
 }
 
